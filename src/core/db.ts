@@ -1,4 +1,5 @@
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readdirSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { migrations } from "./schema.ts";
@@ -44,4 +45,23 @@ function migrate(db: DatabaseSync) {
       db.exec(`PRAGMA user_version = ${v + 1}`);
     }
   });
+}
+
+export const defaultBackupDir = () => process.env.MIND_BACKUP_DIR ?? join(homedir(), ".local/share/mind/backups");
+
+const BACKUP_RE = /^mind-\d{8}-\d{6}(?:-\d+)?\.db$/;
+
+/**
+ * Write a consistent, timestamped copy of the database into `dir` with VACUUM INTO (safe while other
+ * agents write), then delete all but the newest `keep` copies. Returns the new file and the pruned ones.
+ */
+export function backupDb(db: DatabaseSync, dir = defaultBackupDir(), keep = 14, now = new Date()) {
+  mkdirSync(dir, { recursive: true });
+  const stamp = now.toISOString().replace(/[-:]/g, "").replace(/\..*$/, "").replace("T", "-");
+  let file = join(dir, `mind-${stamp}.db`);
+  for (let n = 1; readdirSync(dir).includes(file.slice(dir.length + 1)); n++) file = join(dir, `mind-${stamp}-${n}.db`);
+  db.prepare("VACUUM INTO ?").run(file);
+  const old = readdirSync(dir).filter((f) => BACKUP_RE.test(f)).sort().reverse().slice(Math.max(1, keep));
+  for (const f of old) rmSync(join(dir, f), { force: true });
+  return { file, pruned: old.map((f) => join(dir, f)) };
 }

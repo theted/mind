@@ -1,0 +1,8 @@
+[Unit]
+Description=Back up the mind memory database
+
+[Service]
+Type=oneshot
+# Adjust the checkout path. The DB path comes from MIND_DB if you set it (Environment=MIND_DB=...).
+ExecStart=%h/Playground/mind/bin/mind backup --keep 14
+Nice=10

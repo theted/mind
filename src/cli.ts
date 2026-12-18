@@ -3,7 +3,7 @@ import { createReadStream, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 import { text } from "node:stream/consumers";
 import { parseArgs } from "node:util";
-import { defaultDbPath, openDb } from "./core/db.ts";
+import { backupDb, defaultBackupDir, defaultDbPath, openDb } from "./core/db.ts";
 import { DEFAULT_MODEL } from "./core/embed.ts";
 import { describeError, Mind } from "./core/mind.ts";
 import { projectRoots, resolveProject } from "./core/project.ts";
@@ -26,6 +26,8 @@ Usage: mind <command> [options]          (add --json for machine-readable output
   context                Session-start digest (for hooks)  [--cwd dir]
   export [file]          JSONL dump (stdout by default), includes superseded/deleted
   import <file>          Load a JSONL dump (duplicates skipped)
+  backup [dir]           Timestamped consistent copy of the DB, keeps the newest N  [--keep 14]
+                         (default dir: ~/.local/share/mind/backups or MIND_BACKUP_DIR)
   stats                  Counts and semantic index coverage
   reindex                Embed memories missing a current vector  [--force: re-embed all]
   mcp                    Run the MCP server on stdio
@@ -60,6 +62,7 @@ const { values: o, positionals } = parseArgs({
     force: { type: "boolean" },
     port: { type: "string" },
     host: { type: "string" },
+    keep: { type: "string" },
   },
 });
 
@@ -201,6 +204,12 @@ async function main() {
         console.error(`Exported to ${args[0]}`);
       } else process.stdout.write(lines);
       return;
+    }
+    case "backup": {
+      const keep = int(o.keep, "keep") ?? 14;
+      if (keep < 1) throw new MindError("keep must be at least 1");
+      const res = backupDb(openDb(), args[0] ?? defaultBackupDir(), keep);
+      return print(`Backed up to ${res.file}${res.pruned.length ? ` (pruned ${res.pruned.length} old)` : ""}`, res);
     }
     case "import": {
       if (!args[0]) throw new MindError("import needs a file");

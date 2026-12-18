@@ -152,6 +152,7 @@ export MIND_ROOT="$HOME/Playground:$HOME/work:$HOME/work/clients"
 | --- | --- |
 | `MIND_ROOT` | `~/Playground`. One or more project roots, `:`-separated (see [Project roots](#project-roots)) |
 | `MIND_DB` | `<repo>/data/mind.db` (gitignored, so back it up with `mind export`) |
+| `MIND_BACKUP_DIR` | `~/.local/share/mind/backups`. Where `mind backup` writes |
 | `MIND_PROJECT` | override the project the MCP server infers from its cwd |
 | `MIND_SOURCE` | `source` recorded by the CLI (default `cli`) |
 | `MIND_EMBED_URL` | unset (keyword search only). OpenAI-compatible API base, e.g. `http://localhost:8089/v1` |
@@ -164,6 +165,19 @@ export MIND_ROOT="$HOME/Playground:$HOME/work:$HOME/work/clients"
 | `MIND_TOKEN` | unset. Bearer token required by `mind serve` |
 | `MIND_ALLOWED_HOSTS` | Host header names accepted besides localhost, comma-separated |
 | `MIND_UID`, `MIND_GID`, `MIND_EMBED_PORT` | compose only: container user (`1000`), host port of the embedder (`8089`) |
+
+## Backup
+
+`mind backup [dir] [--keep 14]` writes a consistent, timestamped copy (`mind-YYYYMMDD-HHMMSS.db`, via `VACUUM INTO`, safe while agents are writing) and deletes all but the newest N. It's a plain SQLite file, so restoring is copying it back over `MIND_DB` with the services stopped.
+
+To run it daily, install the units in `contrib/` (check the `ExecStart` path first):
+
+```sh
+mkdir -p ~/.config/systemd/user
+cp contrib/mind-backup.service contrib/mind-backup.timer ~/.config/systemd/user/
+systemctl --user daemon-reload
+systemctl --user enable --now mind-backup.timer
+```
 
 ## Development
 

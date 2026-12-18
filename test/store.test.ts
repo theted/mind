@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { openDb } from "../src/core/db.ts";
+import { backupDb, openDb } from "../src/core/db.ts";
 import { projectRoots, resolveProject } from "../src/core/project.ts";
 import { MemoryStore, toFtsQuery } from "../src/core/store.ts";
 import { migrations } from "../src/core/schema.ts";
@@ -234,6 +234,20 @@ describe("project resolution", () => {
     const loose = join(dir, "loose");
     mkdirSync(loose);
     withRoot("", () => assert.equal(resolveProject(loose), null));
+  });
+});
+
+describe("backup", () => {
+  test("writes timestamped copies, readable, and keeps only the newest N (MND-02)", () => {
+    store.remember({ kind: "fact", title: "back me up" });
+    const db = openDb(dbPath());
+    const out = join(dir, "backups");
+    for (let i = 0; i < 4; i++) backupDb(db, out, 2, new Date(Date.UTC(2026, 0, 1, 0, 0, i)));
+    const same = backupDb(db, out, 3, new Date(Date.UTC(2026, 0, 1, 0, 0, 3))); // same second: no overwrite
+    assert.equal(readdirSync(out).length, 3);
+    assert.match(same.file, /mind-20260101-000003-1\.db$/);
+    const copy = new MemoryStore(openDb(same.file));
+    assert.equal(copy.recall({ query: "back" }).length, 1);
   });
 });
 
