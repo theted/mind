@@ -116,6 +116,38 @@ describe("dedupe, update, supersede, forget", () => {
     assert.equal(store.forget(memory.id), false);
   });
 
+  test("forgetting a replacement makes what it superseded visible again (MND-01)", () => {
+    const old = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const gone = store.remember({ kind: "decision", title: "auth via cookies" }).memory;
+    const neu = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [old.id, gone.id] }).memory;
+    store.forget(gone.id);
+    store.forget(neu.id);
+    assert.deepEqual(store.recall({ query: "auth" }).map((m) => m.id), [old.id]);
+    assert.equal(store.get(old.id)!.superseded_by, null);
+    assert.equal(store.get(gone.id), null); // forgotten itself: stays hidden
+  });
+
+  test("recall still returns results when the DB is write-locked (MND-03)", () => {
+    store.remember({ kind: "fact", title: "locked recall works" });
+    const other = openDb(dbPath());
+    other.exec("BEGIN IMMEDIATE");
+    try {
+      assert.equal(store.recall({ query: "locked" }).length, 1);
+    } finally {
+      other.exec("ROLLBACK");
+      other.close();
+    }
+  });
+
+  test("update reads inside its write transaction (MND-04)", () => {
+    const { memory } = store.remember({ kind: "fact", title: "to be edited" });
+    const other = new MemoryStore(openDb(dbPath()));
+    other.update(memory.id, { body: "first" });
+    assert.equal(store.update(memory.id, { title: "edited" }).body, "first"); // sees the other writer's change
+    other.forget(memory.id);
+    assert.throws(() => store.update(memory.id, { title: "again" }), /not found/);
+  });
+
   test("validates input", () => {
     assert.throws(() => store.remember({ kind: "nope" as never, title: "x" }), /invalid kind/);
     assert.throws(() => store.remember({ kind: "fact", title: "  " }), /title/);
