@@ -127,6 +127,25 @@ describe("dedupe, update, supersede, forget", () => {
     assert.equal(store.get(gone.id), null); // forgotten itself: stays hidden
   });
 
+  test("forgetting the head of a chain makes the previous version live again (MND-01)", () => {
+    const a = store.remember({ kind: "decision", title: "chain alpha" }).memory;
+    const b = store.remember({ kind: "decision", title: "chain beta", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "chain gamma", supersedes: [b.id] }).memory;
+    store.forget(c.id);
+    assert.equal(store.get(b.id)!.superseded_by, null);
+    assert.equal(store.get(a.id)!.superseded_by, b.id);
+    assert.deepEqual(store.recall({ query: "chain" }).map((m) => m.id), [b.id]);
+  });
+
+  test("forgetting a middle node keeps older versions hidden and re-points them (MND-01)", () => {
+    const a = store.remember({ kind: "decision", title: "chain alpha" }).memory;
+    const b = store.remember({ kind: "decision", title: "chain beta", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "chain gamma", supersedes: [b.id] }).memory;
+    store.forget(b.id);
+    assert.equal(store.get(a.id)!.superseded_by, c.id);
+    assert.deepEqual(store.recall({ query: "chain" }).map((m) => m.id), [c.id]);
+  });
+
   test("recall still returns results when the DB is write-locked (MND-03)", () => {
     store.remember({ kind: "fact", title: "locked recall works" });
     const other = openDb(dbPath());
@@ -248,6 +267,18 @@ describe("backup", () => {
     assert.match(same.file, /mind-20260101-000003-1\.db$/);
     const copy = new MemoryStore(openDb(same.file));
     assert.equal(copy.recall({ query: "back" }).length, 1);
+  });
+
+  test("same-second collisions: --keep 1 keeps the file just written, no tmp left behind (MND-02)", () => {
+    store.remember({ kind: "fact", title: "back me up" });
+    const db = openDb(dbPath());
+    const out = join(dir, "backups2");
+    const at = new Date(Date.UTC(2026, 0, 1, 0, 0, 0));
+    backupDb(db, out, 5, at);
+    backupDb(db, out, 5, at);
+    const last = backupDb(db, out, 1, at);
+    assert.match(last.file, /mind-20260101-000000-2\.db$/);
+    assert.deepEqual(readdirSync(out), ["mind-20260101-000000-2.db"]);
   });
 });
 

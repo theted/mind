@@ -177,11 +177,13 @@ export class MemoryStore {
   /** Soft delete by default so an agent's mistake is recoverable from the DB. */
   forget(id: number, { hard = false } = {}, now = Date.now()): boolean {
     const res = this.write(() => {
+      // Whatever this memory replaced now points at this memory's own successor (NULL only if it was the live head),
+      // so a chain A -> B -> C stays hidden when the middle node is forgotten.
+      const next = (this.db.prepare("SELECT superseded_by FROM memories WHERE id = ?").get(id) as { superseded_by: number | null } | undefined)?.superseded_by ?? null;
       const r = hard
         ? this.db.prepare("DELETE FROM memories WHERE id = ?").run(id)
         : this.db.prepare("UPDATE memories SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").run(now, id);
-      // Whatever this memory replaced becomes visible again (hard delete does the same via ON DELETE SET NULL).
-      if (r.changes > 0 && !hard) this.db.prepare("UPDATE memories SET superseded_by = NULL, updated_at = ? WHERE superseded_by = ?").run(now, id);
+      if (r.changes > 0) this.db.prepare("UPDATE memories SET superseded_by = ?, updated_at = ? WHERE superseded_by = ?").run(next, now, id);
       return r;
     });
     return res.changes > 0;
