@@ -133,28 +133,31 @@ export class MemoryStore {
   }
 
   update(id: number, patch: UpdateInput, now = Date.now()): Memory {
-    const cur = this.row(id);
-    if (!cur) throw new MindError(`memory #${id} not found`);
     if (patch.kind !== undefined) assertKind(patch.kind);
-    const next = {
-      kind: patch.kind ?? cur.kind,
-      title: patch.title?.trim() ?? cur.title,
-      body: patch.body?.trim() ?? cur.body,
-      tags: patch.tags !== undefined ? normTags(patch.tags) : cur.tags,
-      files: patch.files !== undefined ? JSON.stringify(patch.files) : cur.files,
-      project: patch.project !== undefined ? normalizeProject(patch.project) : cur.project,
-      importance: patch.importance !== undefined ? clampImportance(patch.importance) : cur.importance,
-    };
-    if (!next.title) throw new MindError("title cannot be empty");
     try {
-      const row = this.write(() => this.db
-        .prepare(
-          `UPDATE memories SET kind=$kind, title=$title, body=$body, tags=$tags, files=$files, project=$project,
-             importance=$importance, content_hash=$hash, updated_at=$now
-           WHERE id=$id RETURNING *`,
-        )
-        .get({ ...next, hash: hashOf(next.kind, next.title, next.body), now, id }) as Row);
-      return toMemory(row);
+      // Read and write in one BEGIN IMMEDIATE transaction so a concurrent edit or forget can't make `cur` stale.
+      return this.write(() => {
+        const cur = this.row(id);
+        if (!cur) throw new MindError(`memory #${id} not found`);
+        const next = {
+          kind: patch.kind ?? cur.kind,
+          title: patch.title?.trim() ?? cur.title,
+          body: patch.body?.trim() ?? cur.body,
+          tags: patch.tags !== undefined ? normTags(patch.tags) : cur.tags,
+          files: patch.files !== undefined ? JSON.stringify(patch.files) : cur.files,
+          project: patch.project !== undefined ? normalizeProject(patch.project) : cur.project,
+          importance: patch.importance !== undefined ? clampImportance(patch.importance) : cur.importance,
+        };
+        if (!next.title) throw new MindError("title cannot be empty");
+        const row = this.db
+          .prepare(
+            `UPDATE memories SET kind=$kind, title=$title, body=$body, tags=$tags, files=$files, project=$project,
+               importance=$importance, content_hash=$hash, updated_at=$now
+             WHERE id=$id RETURNING *`,
+          )
+          .get({ ...next, hash: hashOf(next.kind, next.title, next.body), now, id }) as Row;
+        return toMemory(row);
+      });
     } catch (e) {
       if (String(e).includes("UNIQUE")) throw new MindError("an identical memory already exists in that project");
       throw e;
@@ -173,11 +176,16 @@ export class MemoryStore {
 
   /** Soft delete by default so an agent's mistake is recoverable from the DB. */
   forget(id: number, { hard = false } = {}, now = Date.now()): boolean {
-    const res = this.write(() =>
-      hard
+    const res = this.write(() => {
+      // Whatever this memory replaced now points at this memory's own successor (NULL only if it was the live head),
+      // so a chain A -> B -> C stays hidden when the middle node is forgotten.
+      const next = (this.db.prepare("SELECT superseded_by FROM memories WHERE id = ?").get(id) as { superseded_by: number | null } | undefined)?.superseded_by ?? null;
+      const r = hard
         ? this.db.prepare("DELETE FROM memories WHERE id = ?").run(id)
-        : this.db.prepare("UPDATE memories SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").run(now, id),
-    );
+        : this.db.prepare("UPDATE memories SET deleted_at = ? WHERE id = ? AND deleted_at IS NULL").run(now, id);
+      if (r.changes > 0) this.db.prepare("UPDATE memories SET superseded_by = ?, updated_at = ? WHERE superseded_by = ?").run(next, now, id);
+      return r;
+    });
     return res.changes > 0;
   }
 
@@ -441,8 +449,20 @@ export class MemoryStore {
 
   private touch(ids: number[], now: number) {
     if (!ids.length) return;
-    const stmt = this.db.prepare("UPDATE memories SET last_accessed_at = ?, access_count = access_count + 1 WHERE id = ?");
-    this.write(() => ids.forEach((id) => stmt.run(now, id)));
+    // Best-effort bookkeeping: a locked or read-only DB must never make a pure search fail.
+    try {
+      this.db.exec("PRAGMA busy_timeout = 1000");
+      const stmt = this.db.prepare("UPDATE memories SET last_accessed_at = ?, access_count = access_count + 1 WHERE id = ?");
+      this.write(() => ids.forEach((id) => stmt.run(now, id)));
+    } catch {
+      // ignore
+    } finally {
+      try {
+        this.db.exec("PRAGMA busy_timeout = 5000");
+      } catch {
+        // ignore
+      }
+    }
   }
 }
 

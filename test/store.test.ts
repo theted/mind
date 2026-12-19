@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, join, resolve } from "node:path";
 import { afterEach, beforeEach, describe, test } from "node:test";
-import { openDb } from "../src/core/db.ts";
+import { backupDb, openDb } from "../src/core/db.ts";
 import { projectRoots, resolveProject } from "../src/core/project.ts";
 import { MemoryStore, toFtsQuery } from "../src/core/store.ts";
 import { migrations } from "../src/core/schema.ts";
@@ -116,6 +116,57 @@ describe("dedupe, update, supersede, forget", () => {
     assert.equal(store.forget(memory.id), false);
   });
 
+  test("forgetting a replacement makes what it superseded visible again (MND-01)", () => {
+    const old = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const gone = store.remember({ kind: "decision", title: "auth via cookies" }).memory;
+    const neu = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [old.id, gone.id] }).memory;
+    store.forget(gone.id);
+    store.forget(neu.id);
+    assert.deepEqual(store.recall({ query: "auth" }).map((m) => m.id), [old.id]);
+    assert.equal(store.get(old.id)!.superseded_by, null);
+    assert.equal(store.get(gone.id), null); // forgotten itself: stays hidden
+  });
+
+  test("forgetting the head of a chain makes the previous version live again (MND-01)", () => {
+    const a = store.remember({ kind: "decision", title: "chain alpha" }).memory;
+    const b = store.remember({ kind: "decision", title: "chain beta", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "chain gamma", supersedes: [b.id] }).memory;
+    store.forget(c.id);
+    assert.equal(store.get(b.id)!.superseded_by, null);
+    assert.equal(store.get(a.id)!.superseded_by, b.id);
+    assert.deepEqual(store.recall({ query: "chain" }).map((m) => m.id), [b.id]);
+  });
+
+  test("forgetting a middle node keeps older versions hidden and re-points them (MND-01)", () => {
+    const a = store.remember({ kind: "decision", title: "chain alpha" }).memory;
+    const b = store.remember({ kind: "decision", title: "chain beta", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "chain gamma", supersedes: [b.id] }).memory;
+    store.forget(b.id);
+    assert.equal(store.get(a.id)!.superseded_by, c.id);
+    assert.deepEqual(store.recall({ query: "chain" }).map((m) => m.id), [c.id]);
+  });
+
+  test("recall still returns results when the DB is write-locked (MND-03)", () => {
+    store.remember({ kind: "fact", title: "locked recall works" });
+    const other = openDb(dbPath());
+    other.exec("BEGIN IMMEDIATE");
+    try {
+      assert.equal(store.recall({ query: "locked" }).length, 1);
+    } finally {
+      other.exec("ROLLBACK");
+      other.close();
+    }
+  });
+
+  test("update reads inside its write transaction (MND-04)", () => {
+    const { memory } = store.remember({ kind: "fact", title: "to be edited" });
+    const other = new MemoryStore(openDb(dbPath()));
+    other.update(memory.id, { body: "first" });
+    assert.equal(store.update(memory.id, { title: "edited" }).body, "first"); // sees the other writer's change
+    other.forget(memory.id);
+    assert.throws(() => store.update(memory.id, { title: "again" }), /not found/);
+  });
+
   test("validates input", () => {
     assert.throws(() => store.remember({ kind: "nope" as never, title: "x" }), /invalid kind/);
     assert.throws(() => store.remember({ kind: "fact", title: "  " }), /title/);
@@ -202,6 +253,32 @@ describe("project resolution", () => {
     const loose = join(dir, "loose");
     mkdirSync(loose);
     withRoot("", () => assert.equal(resolveProject(loose), null));
+  });
+});
+
+describe("backup", () => {
+  test("writes timestamped copies, readable, and keeps only the newest N (MND-02)", () => {
+    store.remember({ kind: "fact", title: "back me up" });
+    const db = openDb(dbPath());
+    const out = join(dir, "backups");
+    for (let i = 0; i < 4; i++) backupDb(db, out, 2, new Date(Date.UTC(2026, 0, 1, 0, 0, i)));
+    const same = backupDb(db, out, 3, new Date(Date.UTC(2026, 0, 1, 0, 0, 3))); // same second: no overwrite
+    assert.equal(readdirSync(out).length, 3);
+    assert.match(same.file, /mind-20260101-000003-1\.db$/);
+    const copy = new MemoryStore(openDb(same.file));
+    assert.equal(copy.recall({ query: "back" }).length, 1);
+  });
+
+  test("same-second collisions: --keep 1 keeps the file just written, no tmp left behind (MND-02)", () => {
+    store.remember({ kind: "fact", title: "back me up" });
+    const db = openDb(dbPath());
+    const out = join(dir, "backups2");
+    const at = new Date(Date.UTC(2026, 0, 1, 0, 0, 0));
+    backupDb(db, out, 5, at);
+    backupDb(db, out, 5, at);
+    const last = backupDb(db, out, 1, at);
+    assert.match(last.file, /mind-20260101-000000-2\.db$/);
+    assert.deepEqual(readdirSync(out), ["mind-20260101-000000-2.db"]);
   });
 });
 
