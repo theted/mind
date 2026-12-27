@@ -8,6 +8,7 @@ import { backupDb, openDb } from "../src/core/db.ts";
 import { projectRoots, resolveProject } from "../src/core/project.ts";
 import { MemoryStore, toFtsQuery } from "../src/core/store.ts";
 import { migrations } from "../src/core/schema.ts";
+import { duplicateNote } from "../src/format.ts";
 
 let dir: string;
 let store: MemoryStore;
@@ -92,6 +93,27 @@ describe("dedupe, update, supersede, forget", () => {
     assert.equal(b.duplicate, true);
     assert.equal(b.memory.id, a.memory.id);
     assert.equal(store.remember({ kind: "fact", title: "Same thing", body: "x", project: "notes" }).duplicate, false);
+  });
+
+  test("a duplicate still supersedes what it is told to", () => {
+    const old = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const neu = store.remember({ kind: "decision", title: "auth via JWT" }).memory;
+    const again = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [old.id, neu.id] });
+    assert.deepEqual([again.duplicate, again.memory.id], [true, neu.id]);
+    assert.equal(store.get(old.id)!.superseded_by, neu.id);
+    assert.equal(store.get(neu.id)!.superseded_by, null);
+  });
+
+  test("going back to a superseded memory makes it current again", () => {
+    const a = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const b = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "auth via passkeys", supersedes: [b.id] }).memory;
+    const stale = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    assert.match(duplicateNote(stale), new RegExp(`#${b.id} replaced`)); // on its own it stays hidden, and says so
+    const back = store.remember({ kind: "decision", title: "auth via sessions", supersedes: [c.id] }).memory;
+    assert.equal(back.id, a.id);
+    assert.deepEqual(store.recall({ query: "auth" }).map((m) => m.id), [a.id]);
+    assert.throws(() => store.remember({ kind: "decision", title: "auth via sessions", supersedes: [999] }), /not found/);
   });
 
   test("update keeps FTS in sync", () => {

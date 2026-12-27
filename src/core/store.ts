@@ -92,6 +92,10 @@ export class MemoryStore {
     this.db = db;
   }
 
+  /**
+   * Save a memory. Content the project already holds is not stored twice, but `supersedes` still applies to the
+   * stored copy; a copy that was superseded itself becomes current again (a decision can go back to an earlier one).
+   */
   remember(input: RememberInput, now = Date.now()): { memory: Memory; duplicate: boolean } {
     assertKind(input.kind);
     const title = input.title?.trim();
@@ -104,7 +108,13 @@ export class MemoryStore {
       const existing = this.db
         .prepare("SELECT * FROM memories WHERE ifnull(project,'') = ? AND content_hash = ? AND deleted_at IS NULL")
         .get(project ?? "", hash) as Row | undefined;
-      if (existing) return { memory: toMemory(existing), duplicate: true };
+      if (existing) {
+        const older = (input.supersedes ?? []).filter((id) => id !== existing.id);
+        if (older.length && existing.superseded_by !== null)
+          this.db.prepare("UPDATE memories SET superseded_by = NULL, updated_at = ? WHERE id = ?").run(now, existing.id);
+        for (const id of older) this.supersedeIn(id, existing.id, now);
+        return { memory: toMemory(this.row(existing.id)!), duplicate: true };
+      }
 
       const row = this.db
         .prepare(

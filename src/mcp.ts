@@ -9,7 +9,7 @@ import { Mind } from "./core/mind.ts";
 import { resolveProject } from "./core/project.ts";
 import { MemoryStore } from "./core/store.ts";
 import { KINDS } from "./core/types.ts";
-import { memoryBlock, memoryLine } from "./format.ts";
+import { duplicateNote, memoryBlock, memoryLine } from "./format.ts";
 
 const VERSION = "0.2.0";
 
@@ -120,7 +120,7 @@ export const createMcpServer = (mind: Mind, session: Session): McpServer => {
         project: a.project === undefined ? current() : a.project,
         source: source(),
       });
-      if (duplicate) return `Already stored as #${memory.id}; nothing added.`;
+      if (duplicate) return duplicateNote(memory, a.supersedes);
       const out = [`Saved #${memory.id}.`, memoryLine(memory)];
       if (similar.length) {
         out.push(

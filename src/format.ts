@@ -18,6 +18,15 @@ export const memoryLine = (m: Memory, bodyChars = 160) => {
   return `- [${meta}] **${m.title}**${body}${flag}`;
 };
 
+/** The reply when `remember` finds the same content already stored. */
+export const duplicateNote = (m: Memory, supersedes: number[] = []) => {
+  const older = supersedes.filter((id) => id !== m.id);
+  if (older.length) return `Already stored as #${m.id}; it now replaces ${older.map((id) => `#${id}`).join(", ")}.`;
+  return m.superseded_by === null
+    ? `Already stored as #${m.id}; nothing added.`
+    : `Already stored as #${m.id}, which #${m.superseded_by} replaced, so recall leaves it out. If it is true again, remember it with supersedes: [${m.superseded_by}].`;
+};
+
 /** Full record. */
 export const memoryBlock = (m: Memory) => {
   const header = [

@@ -9,7 +9,7 @@ import { describeError, Mind } from "./core/mind.ts";
 import { projectRoots, resolveProject } from "./core/project.ts";
 import { MemoryStore } from "./core/store.ts";
 import { type Kind, type MemoryRow, MindError } from "./core/types.ts";
-import { contextMarkdown, memoryBlock, memoryLine, memoryTable, projectsTable, statsTable } from "./format.ts";
+import { contextMarkdown, duplicateNote, memoryBlock, memoryLine, memoryTable, projectsTable, statsTable } from "./format.ts";
 
 const HELP = `mind — shared long-term memory for coding agents
 
@@ -124,6 +124,7 @@ const main = async () => {
     case "remember": {
       const title = args.join(" ");
       if (!kind) throw new MindError("remember needs -k <kind>");
+      const supersedes = o.supersedes ? ids(list(o.supersedes)!) : undefined;
       const { memory, duplicate, similar } = await mind.remember({
         kind,
         title,
@@ -132,10 +133,10 @@ const main = async () => {
         files: list(o.files),
         project: o.project ?? cwdProject(),
         importance: int(o.importance, "importance"),
-        supersedes: o.supersedes ? ids(list(o.supersedes)!) : undefined,
+        supersedes,
         source: o.source ?? process.env.MIND_SOURCE ?? "cli",
       });
-      const lines = duplicate ? [`Already stored as #${memory.id}`] : ["Saved", memoryLine(memory)];
+      const lines = duplicate ? [duplicateNote(memory, supersedes)] : ["Saved", memoryLine(memory)];
       if (similar.length) lines.push("", "Similar existing memories (supersede or forget if redundant):", ...similar.map((m) => `${memoryLine(m)} (similarity ${m.score})`));
       return print(lines.join("\n"), { duplicate, memory, similar });
     }
