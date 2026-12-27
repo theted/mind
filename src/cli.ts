@@ -81,7 +81,7 @@ const show = (table: () => string, plain: () => string, data: unknown) =>
   print(o.json ? "" : process.stdout.isTTY ? table() : plain(), data);
 const readBody = async (b?: string) => (b === "-" ? (await text(process.stdin)).trim() : b);
 
-async function main() {
+const main = async () => {
   if (o.help || !cmd || cmd === "help") return console.log(HELP);
   if (cmd === "mcp") return (await import("./mcp.ts")).startMcpServer();
   if (cmd === "serve") {
@@ -221,7 +221,7 @@ async function main() {
     default:
       throw new MindError(`unknown command "${cmd}" (see mind --help)`);
   }
-}
+};
 
 main().catch((e) => {
   console.error(e instanceof MindError ? `mind: ${e.message}` : e);

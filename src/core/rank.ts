@@ -33,7 +33,7 @@ const boost = (r: MemoryRow, { project, now }: RankContext) => {
  * Without a semantic list the relevance is BM25 itself; with one, the two rankings are fused by
  * reciprocal rank, so a memory both retrievers agree on beats one that only one of them found.
  */
-export function rank(keyword: KeywordHit[], semantic: SemanticHit[] | null, ctx: RankContext) {
+export const rank = (keyword: KeywordHit[], semantic: SemanticHit[] | null, ctx: RankContext) => {
   const relevance = new Map<number, { row: MemoryRow; score: number }>();
   const add = (row: MemoryRow, score: number) =>
     relevance.set(row.id, { row, score: (relevance.get(row.id)?.score ?? 0) + score });
@@ -48,4 +48,4 @@ export function rank(keyword: KeywordHit[], semantic: SemanticHit[] | null, ctx:
     .map(({ row, score }) => ({ row, score: score * boost(row, ctx) }))
     .sort((a, b) => b.score - a.score)
     .slice(0, ctx.limit);
-}
+};

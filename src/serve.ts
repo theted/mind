@@ -73,7 +73,7 @@ const sameSecret = (a: string, b: string) => {
 };
 
 /** Serve the MCP tools over Streamable HTTP at /mcp, plus GET /health. Resolves once listening. */
-export async function startHttpServer({ port, host, token, allowedHosts = [], mind, log = console.error }: ServeOptions) {
+export const startHttpServer = async ({ port, host, token, allowedHosts = [], mind, log = console.error }: ServeOptions) => {
   mind ??= new Mind(new MemoryStore(openDb()));
   const hosts = new Set(["localhost", "127.0.0.1", "[::1]", ...allowedHosts]);
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; seen: number }>();
@@ -148,4 +148,4 @@ export async function startHttpServer({ port, host, token, allowedHosts = [], mi
   const address = http.address();
   log(`mind MCP server on http://${host}:${typeof address === "object" && address ? address.port : port}/mcp`);
   return http;
-}
+};

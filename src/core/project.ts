@@ -37,7 +37,7 @@ const relativeInside = (root: string, abs: string) => {
  * else the git toplevel's name. A root itself maps to global.
  * Git worktrees resolve to their main repo so `kolla-feature` still counts as `kolla`.
  */
-export function resolveProject(cwd = process.cwd()): string | null {
+export const resolveProject = (cwd = process.cwd()): string | null => {
   const abs = resolve(cwd);
   for (const root of projectRoots().sort((a, b) => b.length - a.length)) {
     const rel = relativeInside(root, abs);
@@ -50,10 +50,10 @@ export function resolveProject(cwd = process.cwd()): string | null {
   if (r.status !== 0) return null;
   const top = r.stdout.trim();
   return worktreeMain(top) ?? basename(top);
-}
+};
 
 // A worktree's .git is a file: "gitdir: /path/to/main/.git/worktrees/<name>"
-function worktreeMain(dir: string): string | null {
+const worktreeMain = (dir: string): string | null => {
   try {
     const gitPath = join(dir, ".git");
     if (!statSync(gitPath).isFile()) return null;
@@ -62,4 +62,4 @@ function worktreeMain(dir: string): string | null {
   } catch {
     return null;
   }
-}
+};
