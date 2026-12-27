@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>mind</title>
+<link rel="icon" href="favicon.svg">
+<link rel="preload" href="web/fonts/funnel-sans-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="web/style.css">
+<script type="module" src="web/app.ts"></script>
+</head>
+<body data-view="cores">
+<header class="top">
+  <h1 class="brand">
+    <svg viewBox="0 0 22 18" aria-hidden="true"><path class="b1" d="M0 0h4v18H0z"/><path class="b2" d="M6 0h3v18H6z"/><path class="b3" d="M11 0h11v18H11z"/></svg>
+    mind
+  </h1>
+  <form class="search" role="search">
+    <input id="q" type="search" autocomplete="off" spellcheck="false" maxlength="1000" placeholder="Ask what an agent would ask" aria-label="Search the way an agent does" aria-keyshortcuts="/">
+  </form>
+  <label class="scope">Project <select id="project"></select></label>
+  <div class="views" role="group" aria-label="View">
+    <button type="button" data-view="cores" aria-pressed="true">Cores</button>
+    <button type="button" data-view="list" aria-pressed="false">List</button>
+  </div>
+</header>
+
+<div class="key" id="key">
+  <div class="kinds" id="kinds" role="group" aria-label="Show one kind"></div>
+  <div class="weights" id="weights" role="group" aria-label="Show from this importance up"><span>Importance</span></div>
+  <label class="check"><input type="checkbox" id="replaced"><i class="layer fact sunken" aria-hidden="true"></i>Include replaced</label>
+  <span class="ages" aria-hidden="true">Older<i></i>Newer</span>
+</div>
+
+<main>
+  <section class="library" aria-label="Memories by project">
+    <div class="scroll"><div class="cores" id="cores"></div></div>
+    <div class="time" id="time"></div>
+  </section>
+  <section class="reader" id="reader" aria-label="Reading" tabindex="-1"></section>
+</main>
+
+<dialog id="ask"></dialog>
+<p class="sr-only" id="say" aria-live="polite"></p>
+<noscript><p class="note">This page needs JavaScript. The same memories are in the terminal: <code>mind list</code> and <code>mind recall</code>.</p></noscript>
+</body>
+</html>

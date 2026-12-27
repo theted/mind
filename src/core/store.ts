@@ -13,6 +13,7 @@ import {
   type MemorySummary,
   MindError,
   type MemoryRow as Row,
+  RECALL_LIMIT,
   type RecallInput,
   type RememberInput,
   type SemanticQuery,
@@ -26,6 +27,8 @@ type Params = Record<string, SQLInputValue>;
 
 /** Candidates pulled from each retriever before re-ranking. */
 const CANDIDATES = 200;
+/** For memories without a vector: the share of a memory's own keyword score that makes another one related. */
+const WORDS_IN_COMMON = 0.2;
 
 const iso = (ms: number | null) => (ms == null ? null : new Date(ms).toISOString());
 
@@ -256,7 +259,7 @@ export class MemoryStore {
     const ranked = rank(keyword, semantic ? this.semanticHits(semantic, where, params) : null, {
       project,
       now,
-      limit: input.limit ?? 10,
+      limit: input.limit ?? RECALL_LIMIT,
     });
     if (!input.peek) this.touch(ranked.map((s) => s.row.id), now);
     return ranked.map((s) => toMemory(s.row, s.score));
@@ -407,10 +410,13 @@ export class MemoryStore {
       const hits = this.semanticHits({ model: model!, vector, minSimilarity }, where, { id });
       return { by: "meaning", memories: hits.slice(0, limit).map((h) => toSummary(h.row, h.similarity)) };
     }
+    // Words: whatever scores at least a fifth of what the memory scores on its own words. One shared word is not enough.
     const self = this.row(id);
     const fts = self && toFtsQuery(`${self.title} ${self.tags}`);
-    const hits = fts ? this.keywordHits(fts, where, { id }) : [];
-    return { by: "words", memories: hits.slice(0, limit).map((r) => toSummary(r, -r.rank)) };
+    const hits = fts ? this.keywordHits(fts, ["m.deleted_at IS NULL", "(m.superseded_by IS NULL OR m.id = $id)"], { id }) : [];
+    const own = hits.find((r) => r.id === id)?.rank ?? 0;
+    const near = hits.filter((r) => r.id !== id && r.rank <= own * WORDS_IN_COMMON);
+    return { by: "words", memories: near.slice(0, limit).map((r) => toSummary(r, r.rank / own)) };
   }
 
   /** How many live memories have a current vector for `model`. */

@@ -58,6 +58,9 @@ export interface RememberInput {
 
 export type UpdateInput = Partial<Pick<RememberInput, "kind" | "title" | "body" | "tags" | "files" | "project" | "importance">>;
 
+/** How many memories recall returns when the caller doesn't say. */
+export const RECALL_LIMIT = 10;
+
 export interface RecallInput {
   query: string;
   /** Restrict results to this project + global. Omit to search everything. */

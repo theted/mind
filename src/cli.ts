@@ -31,7 +31,9 @@ Usage: mind <command> [options]          (add --json for machine-readable output
   stats                  Counts and semantic index coverage
   reindex                Embed memories missing a current vector  [--force: re-embed all]
   mcp                    Run the MCP server on stdio
-  serve                  Run the MCP server over HTTP at /mcp     [--port 7077] [--host 127.0.0.1]
+  serve                  Run the MCP server over HTTP at /mcp, and the page for people at /
+                                                                  [--port 7077] [--host 127.0.0.1]
+  open                   Open that page in the browser, starting the server if none is running
 
 Kinds: fact, decision, preference, gotcha, howto, episode
 Project defaults to the cwd's top-level folder under a project root, else its git repo name.
@@ -81,25 +83,40 @@ const show = (table: () => string, plain: () => string, data: unknown) =>
   print(o.json ? "" : process.stdout.isTTY ? table() : plain(), data);
 const readBody = async (b?: string) => (b === "-" ? (await text(process.stdin)).trim() : b);
 
+const serverAddress = () => ({ port: int(o.port ?? process.env.MIND_PORT, "port") ?? 7077, host: o.host ?? process.env.MIND_HOST ?? "127.0.0.1" });
+
+const serve = async () => {
+  const { startHttpServer } = await import("./serve.ts");
+  const http = await startHttpServer({
+    ...serverAddress(),
+    token: process.env.MIND_TOKEN || undefined,
+    allowedHosts: list(process.env.MIND_ALLOWED_HOSTS),
+  });
+  // As a container's PID 1, Node gets no default SIGTERM handling; without this `docker stop` waits 10s to kill it.
+  const stop = () => {
+    http.closeAllConnections();
+    http.close(() => process.exit(0));
+  };
+  process.once("SIGTERM", stop).once("SIGINT", stop);
+};
+
+const openPage = async () => {
+  const { openBrowser, pageRuns, pageUrl } = await import("./open.ts");
+  const { host, port } = serverAddress();
+  const url = pageUrl(host, port);
+  if (await pageRuns(url)) console.log(`Opening ${url}`);
+  else {
+    await serve();
+    console.log(`Opening ${url} (Ctrl+C stops the server)`);
+  }
+  openBrowser(url);
+};
+
 const main = async () => {
   if (o.help || !cmd || cmd === "help") return console.log(HELP);
   if (cmd === "mcp") return (await import("./mcp.ts")).startMcpServer();
-  if (cmd === "serve") {
-    const { startHttpServer } = await import("./serve.ts");
-    const http = await startHttpServer({
-      port: int(o.port ?? process.env.MIND_PORT, "port") ?? 7077,
-      host: o.host ?? process.env.MIND_HOST ?? "127.0.0.1",
-      token: process.env.MIND_TOKEN || undefined,
-      allowedHosts: list(process.env.MIND_ALLOWED_HOSTS),
-    });
-    // As a container's PID 1, Node gets no default SIGTERM handling; without this `docker stop` waits 10s to kill it.
-    const stop = () => {
-      http.closeAllConnections();
-      http.close(() => process.exit(0));
-    };
-    process.once("SIGTERM", stop).once("SIGINT", stop);
-    return;
-  }
+  if (cmd === "serve") return serve();
+  if (cmd === "open") return openPage();
 
   const store = new MemoryStore(openDb());
   const mind = new Mind(store);

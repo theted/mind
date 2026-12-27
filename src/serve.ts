@@ -7,21 +7,14 @@ import { describeError, Mind } from "./core/mind.ts";
 import { normalizeProject, resolveProject } from "./core/project.ts";
 import { MemoryStore } from "./core/store.ts";
 import { MindError } from "./core/types.ts";
+import { header, HttpError, readJson, send } from "./http.ts";
 import { createMcpServer, type Session } from "./mcp.ts";
+import { createWeb } from "./web.ts";
 
 /** Sessions idle this long are dropped; a client that comes back gets 404 and re-initializes. */
 const SESSION_TTL_MS = 6 * 3_600_000;
 /** How often the background sync embeds memories written by processes without an embedder. */
 const SYNC_EVERY_MS = 60_000;
-const MAX_BODY_BYTES = 4 * 1024 * 1024;
-
-class HttpError extends Error {
-  status: number;
-  constructor(status: number, message: string) {
-    super(message);
-    this.status = status;
-  }
-}
 
 export interface ServeOptions {
   port: number;
@@ -33,8 +26,6 @@ export interface ServeOptions {
   mind?: Mind;
   log?: (msg: string) => void;
 }
-
-const header = (req: IncomingMessage, name: string) => [req.headers[name]].flat()[0]?.trim() || undefined;
 
 /**
  * The caller's project, from (first match wins) the X-Mind-Project header, ?project=, the X-Mind-Cwd header or
@@ -48,36 +39,21 @@ export const projectFromRequest = (req: IncomingMessage): string | null | undefi
   return cwd === undefined ? undefined : resolveProject(cwd);
 };
 
-const send = (res: ServerResponse, status: number, body: unknown) =>
-  res.writeHead(status, { "content-type": "application/json" }).end(JSON.stringify(body));
-
 const rpcError = (res: ServerResponse, status: number, message: string) =>
   send(res, status, { jsonrpc: "2.0", error: { code: -32000, message }, id: null });
-
-const readJson = async (req: IncomingMessage) => {
-  const chunks: Buffer[] = [];
-  let size = 0;
-  for await (const chunk of req as AsyncIterable<Buffer>) {
-    if ((size += chunk.length) > MAX_BODY_BYTES) throw new HttpError(413, "request body too large");
-    chunks.push(chunk);
-  }
-  try {
-    return JSON.parse(Buffer.concat(chunks).toString("utf8") || "null") as unknown;
-  } catch {
-    throw new HttpError(400, "invalid JSON");
-  }
-};
 
 const sameSecret = (a: string, b: string) => {
   const [x, y] = [Buffer.from(a), Buffer.from(b)];
   return x.length === y.length && timingSafeEqual(x, y);
 };
 
-/** Serve the MCP tools over Streamable HTTP at /mcp, plus GET /health. Resolves once listening. */
+/** Serve the MCP tools over Streamable HTTP at /mcp, the page for people at / and GET /health. Resolves once listening. */
 export const startHttpServer = async ({ port, host, token, allowedHosts = [], mind, log = console.error }: ServeOptions) => {
   mind ??= new Mind(new MemoryStore(openDb()));
   const hosts = new Set(["localhost", "127.0.0.1", "[::1]", ...allowedHosts]);
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; seen: number }>();
+  const authorized = (req: IncomingMessage) => !token || sameSecret(req.headers.authorization ?? "", `Bearer ${token}`);
+  const web = createWeb(mind, authorized);
 
   const openSession = async (req: IncomingMessage, res: ServerResponse, body: unknown) => {
     // No project in the request: a client that supports MCP roots is asked for its workspace on first use.
@@ -101,11 +77,11 @@ export const startHttpServer = async ({ port, host, token, allowedHosts = [], mi
     if (!hosts.has(hostname)) return rpcError(res, 403, `host "${hostname}" not allowed (MIND_ALLOWED_HOSTS)`);
     const url = URL.parse(req.url ?? "/", "http://localhost");
     if (!url) return rpcError(res, 400, "malformed URL");
-    const { pathname } = url;
 
-    if (pathname === "/health") return send(res, 200, { ok: true, sessions: sessions.size, semantic: mind.status() });
-    if (pathname !== "/mcp") return rpcError(res, 404, "not found; the MCP endpoint is /mcp");
-    if (token && !sameSecret(req.headers.authorization ?? "", `Bearer ${token}`)) return rpcError(res, 401, "unauthorized");
+    if (url.pathname === "/health") return send(res, 200, { ok: true, sessions: sessions.size, semantic: mind.status() });
+    if (await web(req, res, url)) return;
+    if (url.pathname !== "/mcp") return rpcError(res, 404, "not found; the MCP endpoint is /mcp and the page is /");
+    if (!authorized(req)) return rpcError(res, 401, "unauthorized");
 
     const sessionId = header(req, "mcp-session-id");
     const body = req.method === "POST" ? await readJson(req) : undefined;
@@ -158,6 +134,7 @@ export const startHttpServer = async ({ port, host, token, allowedHosts = [], mi
     throw e.code === "EADDRINUSE" ? new MindError(`port ${port} is already in use; pick another with --port or MIND_PORT`) : e;
   });
   const address = http.address();
-  log(`mind MCP server on http://${host}:${typeof address === "object" && address ? address.port : port}/mcp`);
+  const base = `http://${host}:${typeof address === "object" && address ? address.port : port}`;
+  log(`mind MCP server on ${base}/mcp, page on ${base}/`);
   return http;
 };
