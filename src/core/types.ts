@@ -2,6 +2,8 @@ export const KINDS = ["fact", "decision", "preference", "gotcha", "howto", "epis
 export type Kind = (typeof KINDS)[number];
 
 export class MindError extends Error {}
+/** The memory changed after the caller read it. */
+export class StaleError extends MindError {}
 
 export interface Memory {
   id: number;
@@ -20,6 +22,25 @@ export interface Memory {
   superseded_by: number | null;
   /** Recall ranking score, or cosine similarity for near-duplicate hints. */
   score?: number;
+}
+
+/** A memory without its text: enough to draw and list a whole store. */
+export type MemorySummary = Omit<Memory, "body" | "tags" | "files" | "source">;
+
+/** A memory with everything around it. */
+export interface Inspection {
+  memory: Memory;
+  /** What replaced it, nearest first; the last one is current. */
+  newer: MemorySummary[];
+  /** What it replaced, nearest first. */
+  older: MemorySummary[];
+  /** The references in its body, null where nothing matches. */
+  links: { target: number | string; memory: MemorySummary | null }[];
+  linkedFrom: MemorySummary[];
+  /** Its nearest neighbours in the whole store that are none of the above, with a score. */
+  related: MemorySummary[];
+  /** How they were found: by stored vectors, or by shared words when it has none. */
+  relatedBy: "meaning" | "words";
 }
 
 export interface RememberInput {
@@ -46,6 +67,8 @@ export interface RecallInput {
   kind?: Kind;
   limit?: number;
   includeSuperseded?: boolean;
+  /** Don't count the results as recalled: a person is looking, not an agent. */
+  peek?: boolean;
 }
 
 export interface ListInput {
@@ -53,6 +76,12 @@ export interface ListInput {
   kind?: Kind;
   limit?: number;
   includeSuperseded?: boolean;
+}
+
+export interface WriteOptions {
+  now?: number;
+  /** The `updated_at` the caller last saw; the write throws StaleError when the memory has changed since. */
+  seen?: string;
 }
 
 /** An embedded query: the vector plus the model it belongs to (vectors from other models are never compared). */

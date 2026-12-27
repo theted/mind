@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type { DatabaseSync, SQLInputValue } from "node:sqlite";
 import { immediate } from "./db.ts";
 import { embeddingText } from "./embed.ts";
+import { refsIn, titleKey } from "./links.ts";
 import { normalizeProject } from "./project.ts";
 import { type KeywordHit, rank, type SemanticHit } from "./rank.ts";
 import {
@@ -9,12 +10,15 @@ import {
   type Kind,
   type ListInput,
   type Memory,
+  type MemorySummary,
   MindError,
   type MemoryRow as Row,
   type RecallInput,
   type RememberInput,
   type SemanticQuery,
+  StaleError,
   type UpdateInput,
+  type WriteOptions,
 } from "./types.ts";
 import { dot, fromBlob, toBlob } from "./vectors.ts";
 
@@ -43,6 +47,22 @@ const toMemory = (r: Row, score?: number): Memory => ({
   ...(score === undefined ? {} : { score: Number(score.toPrecision(3)) }),
 });
 
+const SUMMARY = "id, project, kind, title, importance, created_at, updated_at, last_accessed_at, access_count, superseded_by";
+
+const toSummary = (r: Omit<Row, "body" | "tags" | "files">, score?: number): MemorySummary => ({
+  id: r.id,
+  project: r.project,
+  kind: r.kind,
+  title: r.title,
+  importance: r.importance,
+  created_at: iso(r.created_at)!,
+  updated_at: iso(r.updated_at)!,
+  last_accessed_at: iso(r.last_accessed_at),
+  access_count: r.access_count,
+  superseded_by: r.superseded_by,
+  ...(score === undefined ? {} : { score: Number(score.toPrecision(3)) }),
+});
+
 const normTags = (tags: string[] = []) =>
   [...new Set(tags.flatMap((t) => t.split(/[\s,]+/)).map((t) => t.trim().toLowerCase().replace(/^#/, "")).filter(Boolean))].join(" ");
 
@@ -50,6 +70,10 @@ const hashOf = (kind: string, title: string, body: string) =>
   createHash("sha256")
     .update(`${kind}\0${title.trim().toLowerCase().replace(/\s+/g, " ")}\0${body.trim().replace(/\s+/g, " ")}`)
     .digest("hex");
+
+const assertUnchanged = (row: Row, seen: string | undefined) => {
+  if (seen !== undefined && iso(row.updated_at) !== seen) throw new StaleError(`memory #${row.id} changed since you read it`);
+};
 
 function assertKind(kind: string): asserts kind is Kind {
   if (!KINDS.includes(kind as Kind)) throw new MindError(`invalid kind "${kind}" (expected one of ${KINDS.join(", ")})`);
@@ -145,13 +169,14 @@ export class MemoryStore {
     return r ? toMemory(r) : null;
   }
 
-  update(id: number, patch: UpdateInput, now = Date.now()): Memory {
+  update(id: number, patch: UpdateInput, { now = Date.now(), seen }: WriteOptions = {}): Memory {
     if (patch.kind !== undefined) assertKind(patch.kind);
     try {
       // Read and write in one BEGIN IMMEDIATE transaction so a concurrent edit or forget can't make `cur` stale.
       return this.write(() => {
         const cur = this.row(id);
         if (!cur) throw new MindError(`memory #${id} not found`);
+        assertUnchanged(cur, seen);
         const next = {
           kind: patch.kind ?? cur.kind,
           title: patch.title?.trim() ?? cur.title,
@@ -188,8 +213,10 @@ export class MemoryStore {
   }
 
   /** Soft delete by default so an agent's mistake is recoverable from the DB. */
-  forget(id: number, { hard = false } = {}, now = Date.now()): boolean {
+  forget(id: number, { hard = false, now = Date.now(), seen }: WriteOptions & { hard?: boolean } = {}): boolean {
     const res = this.write(() => {
+      const cur = this.row(id);
+      if (cur) assertUnchanged(cur, seen);
       // Whatever this memory replaced now points at this memory's own successor (NULL only if it was the live head),
       // so a chain A -> B -> C stays hidden when the middle node is forgotten.
       const next = (this.db.prepare("SELECT superseded_by FROM memories WHERE id = ?").get(id) as { superseded_by: number | null } | undefined)?.superseded_by ?? null;
@@ -231,7 +258,7 @@ export class MemoryStore {
       now,
       limit: input.limit ?? 10,
     });
-    this.touch(ranked.map((s) => s.row.id), now);
+    if (!input.peek) this.touch(ranked.map((s) => s.row.id), now);
     return ranked.map((s) => toMemory(s.row, s.score));
   }
 
@@ -309,22 +336,81 @@ export class MemoryStore {
 
   /** Live memories in the same scope (its project + global) whose current vector is close to memory `id`'s. */
   similarTo(id: number, model: string, minSimilarity: number, limit = 3): Memory[] {
-    const self = this.db
-      .prepare(
-        `SELECT m.project, v.vector FROM memories m JOIN memory_vectors v ON v.memory_id = m.id
-         WHERE m.id = ? AND v.model = ? AND v.content_hash = m.content_hash`,
-      )
-      .get(id, model) as { project: string | null; vector: Uint8Array } | undefined;
+    const self = this.vectorOf(id, model);
     if (!self) return [];
     const where = ["m.deleted_at IS NULL", "m.superseded_by IS NULL", "m.id != $id"];
     where.push(self.project === null ? "m.project IS NULL" : "(m.project = $project OR m.project IS NULL)");
     return this.semanticHits(
-      { model, vector: fromBlob(self.vector), minSimilarity },
+      { model, vector: self.vector, minSimilarity },
       where,
       self.project === null ? { id } : { id, project: self.project },
     )
       .slice(0, limit)
       .map((h) => toMemory(h.row, h.similarity));
+  }
+
+  /** Every memory that isn't forgotten, superseded ones included, oldest first. */
+  overview(): MemorySummary[] {
+    return (
+      this.db.prepare(`SELECT ${SUMMARY} FROM memories WHERE deleted_at IS NULL ORDER BY created_at, id`).all() as Row[]
+    ).map((r) => toSummary(r));
+  }
+
+  /** What replaced a memory and what it replaced, both nearest first. */
+  lineage(id: number): { newer: MemorySummary[]; older: MemorySummary[] } {
+    const met = new Set([id]); // guards against a loop of memories that supersede each other
+    const fresh = (r: Row | null): r is Row => r !== null && !met.has(r.id) && !!met.add(r.id);
+    const newer: Row[] = [];
+    for (let r = this.row(id); r?.superseded_by != null; ) {
+      r = this.row(r.superseded_by);
+      if (!fresh(r)) break;
+      newer.push(r);
+    }
+    const replaced = this.db.prepare("SELECT * FROM memories WHERE superseded_by = ? AND deleted_at IS NULL ORDER BY created_at DESC, id DESC");
+    const older = (replaced.all(id) as Row[]).filter(fresh);
+    for (const r of older) older.push(...(replaced.all(r.id) as Row[]).filter(fresh)); // grows while it runs: breadth first
+    return { newer: newer.map((r) => toSummary(r)), older: older.map((r) => toSummary(r)) };
+  }
+
+  /** The memories a memory's body refers to, and those whose bodies refer to it. */
+  links(id: number): { links: { target: number | string; memory: MemorySummary | null }[]; linkedFrom: MemorySummary[] } {
+    const self = this.row(id);
+    if (!self) return { links: [], linkedFrom: [] };
+    const key = titleKey(self.title);
+    // A title can exist in several projects; a reference means the one in its own project first, then the newest.
+    let all: MemorySummary[] | undefined;
+    const byTitle = (title: string) => {
+      const same = (all ??= this.overview()).filter((m) => titleKey(m.title) === titleKey(title));
+      return same.findLast((m) => m.project === self.project) ?? same.at(-1) ?? null;
+    };
+    const links = [...new Set(refsIn(self.body).map((r) => r.target))].map((target) => {
+      const row = typeof target === "number" ? this.row(target) : null;
+      return { target, memory: row ? toSummary(row) : typeof target === "string" ? byTitle(target) : null };
+    });
+    const candidates = this.db
+      .prepare("SELECT * FROM memories WHERE deleted_at IS NULL AND id != ? AND (body LIKE '%[[%' OR body LIKE '%memor%#%') ORDER BY created_at DESC")
+      .all(id) as Row[];
+    const linkedFrom = candidates.filter((r) =>
+      refsIn(r.body).some(({ target }) => (typeof target === "number" ? target === id : titleKey(target) === key)),
+    );
+    return { links: links.filter((l) => l.memory?.id !== id), linkedFrom: linkedFrom.map((r) => toSummary(r)) };
+  }
+
+  /** The live memories nearest to one, in any project: by stored vector when it has one for `model`, else by the words of its title and tags. */
+  related(id: number, { model, minSimilarity = 0, limit = 6 }: { model?: string; minSimilarity?: number; limit?: number } = {}): {
+    by: "meaning" | "words";
+    memories: MemorySummary[];
+  } {
+    const where = ["m.deleted_at IS NULL", "m.superseded_by IS NULL", "m.id != $id"];
+    const vector = model === undefined ? undefined : this.vectorOf(id, model)?.vector;
+    if (vector) {
+      const hits = this.semanticHits({ model: model!, vector, minSimilarity }, where, { id });
+      return { by: "meaning", memories: hits.slice(0, limit).map((h) => toSummary(h.row, h.similarity)) };
+    }
+    const self = this.row(id);
+    const fts = self && toFtsQuery(`${self.title} ${self.tags}`);
+    const hits = fts ? this.keywordHits(fts, where, { id }) : [];
+    return { by: "words", memories: hits.slice(0, limit).map((r) => toSummary(r, -r.rank)) };
   }
 
   /** How many live memories have a current vector for `model`. */
@@ -466,6 +552,17 @@ export class MemoryStore {
 
   private row(id: number): Row | null {
     return (this.db.prepare("SELECT * FROM memories WHERE id = ? AND deleted_at IS NULL").get(id) as Row | undefined) ?? null;
+  }
+
+  /** A memory's current vector for `model`, with its project. */
+  private vectorOf(id: number, model: string): { project: string | null; vector: Float32Array } | null {
+    const r = this.db
+      .prepare(
+        `SELECT m.project, v.vector FROM memories m JOIN memory_vectors v ON v.memory_id = m.id
+         WHERE m.id = ? AND v.model = ? AND v.content_hash = m.content_hash`,
+      )
+      .get(id, model) as { project: string | null; vector: Uint8Array } | undefined;
+    return r ? { project: r.project, vector: fromBlob(r.vector) } : null;
   }
 
   private touch(ids: number[], now: number) {

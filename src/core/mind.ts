@@ -1,6 +1,6 @@
 import { type Embedder, embedderFromEnv } from "./embed.ts";
 import type { MemoryStore } from "./store.ts";
-import type { Memory, RecallInput, RememberInput, SemanticQuery, UpdateInput } from "./types.ts";
+import type { Inspection, Memory, RecallInput, RememberInput, SemanticQuery, UpdateInput, WriteOptions } from "./types.ts";
 
 /** Memories embedded per request to the embedder. */
 const BATCH = 32;
@@ -69,10 +69,21 @@ export class Mind {
     return { ...res, similar: similar ?? [] };
   }
 
-  async update(id: number, patch: UpdateInput): Promise<Memory> {
-    const memory = this.store.update(id, patch);
+  async update(id: number, patch: UpdateInput, options?: WriteOptions): Promise<Memory> {
+    const memory = this.store.update(id, patch, options);
     await this.semantic((e) => this.syncWith(e, INLINE_SYNC));
     return memory;
+  }
+
+  /** One memory with its history, links and neighbours. Reads what is stored: no embedder call. */
+  inspect(id: number): Inspection | null {
+    const memory = this.store.get(id);
+    if (!memory) return null;
+    const lineage = this.store.lineage(id);
+    const links = this.store.links(id);
+    const shown = new Set([...lineage.newer, ...lineage.older, ...links.linkedFrom, ...links.links.map((l) => l.memory)].map((m) => m?.id));
+    const { by, memories } = this.store.related(id, { model: this.embedder?.model, minSimilarity: this.embedder?.minSimilarity, limit: 12 });
+    return { memory, ...lineage, ...links, related: memories.filter((m) => !shown.has(m.id)).slice(0, 5), relatedBy: by };
   }
 
   /**
