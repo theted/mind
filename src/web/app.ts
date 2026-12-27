@@ -418,7 +418,7 @@ const start = async () => {
   } catch (e) {
     return failed(e);
   }
-  if (phone.matches && opened !== null) setView("list");
+  if (phone.matches && (opened !== null || query)) setView("list");
   renderControls();
   if (query) await search();
   else render();

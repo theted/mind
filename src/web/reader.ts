@@ -185,7 +185,7 @@ export const memoryView = (i: Inspection, o: MemoryOptions) => {
   const current = newer.at(-1);
   const shownLinks = new Map(i.links.flatMap((l) => (l.memory ? [[l.memory.id, l.memory] as const] : [])));
   const written = `Written by ${m.source ?? "an unknown agent"} on ${day(m.created_at)}${m.updated_at.slice(0, 16) === m.created_at.slice(0, 16) ? "" : `, changed ${ago(m.updated_at)}`}.`;
-  const recalled = m.access_count ? ` Recalled ${count(m.access_count, "time")}, last ${ago(m.last_accessed_at!)}.` : " No agent has recalled it yet.";
+  const recalled = m.access_count ? ` Recalled ${count(m.access_count, "time")}${m.last_accessed_at ? `, last ${ago(m.last_accessed_at)}` : ""}.` : " No agent has recalled it yet.";
   return el(
     "article",
     { className: "memory" },
