@@ -67,6 +67,9 @@ const STOP_WORDS = new Set(
   "a an and are as at be been but by can could did do does for from had has have how i if in into is it its me my no not of on or our should so than that the their them then there these they this those to was we were what when where which who why will with would you your".split(" "),
 );
 
+/** "for?" is as empty a word as "for". */
+const isStopWord = (tok: string) => STOP_WORDS.has(tok.toLowerCase().replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{N}]+$/gu, ""));
+
 /**
  * Turn free text into a safe FTS5 query: every token quoted (so operators and
  * punctuation can't break the syntax), OR-joined so partial matches still rank.
@@ -75,10 +78,10 @@ const STOP_WORDS = new Set(
  */
 export const toFtsQuery = (text: string): string | null => {
   const terms = text
-    .split(/\s+/)
+    .split(/[\s\0]+/) // FTS5 reads a NUL as the end of the query
     .map((raw) => ({ tok: raw.replace(/["*]/g, "").trim(), prefix: raw.endsWith("*") }))
     .filter(({ tok }) => tok);
-  const content = terms.filter(({ tok, prefix }) => prefix || !STOP_WORDS.has(tok.toLowerCase()));
+  const content = terms.filter(({ tok, prefix }) => prefix || !isStopWord(tok));
   const use = content.length ? content : terms;
   return use.length ? use.map(({ tok, prefix }) => `"${tok}"${prefix ? "*" : ""}`).join(" OR ") : null;
 };

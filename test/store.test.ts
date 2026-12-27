@@ -50,11 +50,13 @@ describe("remember / recall", () => {
     assert.deepEqual(store.recall({ query: "recipe for banana bread" }), []);
     assert.equal(toFtsQuery("the"), '"the"');
     assert.equal(toFtsQuery("how* to"), '"how"*');
+    assert.equal(toFtsQuery("what is docker for?"), '"docker"');
+    assert.equal(toFtsQuery("(why) are cookies used, if at all?"), '"cookies" OR "used," OR "all?"');
   });
 
   test("hostile query syntax does not throw", () => {
     store.remember({ kind: "fact", title: "quote test" });
-    for (const q of [`"unbalanced`, "AND OR NOT", "a:b", "(x", "NEAR(", "*", "-foo"]) assert.doesNotThrow(() => store.recall({ query: q }));
+    for (const q of [`"unbalanced`, "AND OR NOT", "a:b", "(x", "NEAR(", "*", "-foo", "nul\0byte", "\0"]) assert.doesNotThrow(() => store.recall({ query: q }));
     assert.equal(toFtsQuery('  "  '), null);
   });
 
