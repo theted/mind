@@ -6,6 +6,7 @@ import { openDb } from "./core/db.ts";
 import { describeError, Mind } from "./core/mind.ts";
 import { normalizeProject, resolveProject } from "./core/project.ts";
 import { MemoryStore } from "./core/store.ts";
+import { MindError } from "./core/types.ts";
 import { createMcpServer, type Session } from "./mcp.ts";
 
 /** Sessions idle this long are dropped; a client that comes back gets 404 and re-initializes. */
@@ -98,7 +99,9 @@ export const startHttpServer = async ({ port, host, token, allowedHosts = [], mi
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
     const hostname = (req.headers.host ?? "").replace(/:\d+$/, "");
     if (!hosts.has(hostname)) return rpcError(res, 403, `host "${hostname}" not allowed (MIND_ALLOWED_HOSTS)`);
-    const { pathname } = new URL(req.url ?? "/", "http://localhost");
+    const url = URL.parse(req.url ?? "/", "http://localhost");
+    if (!url) return rpcError(res, 400, "malformed URL");
+    const { pathname } = url;
 
     if (pathname === "/health") return send(res, 200, { ok: true, sessions: sessions.size, semantic: mind.status() });
     if (pathname !== "/mcp") return rpcError(res, 404, "not found; the MCP endpoint is /mcp");
@@ -144,7 +147,16 @@ export const startHttpServer = async ({ port, host, token, allowedHosts = [], mi
   http.on("close", () => clearInterval(timer));
   void sync();
 
-  await new Promise<void>((done) => http.listen(port, host, done));
+  await new Promise<void>((done, fail) => {
+    http.once("error", fail);
+    http.listen(port, host, () => {
+      http.off("error", fail);
+      done();
+    });
+  }).catch((e: NodeJS.ErrnoException) => {
+    clearInterval(timer);
+    throw e.code === "EADDRINUSE" ? new MindError(`port ${port} is already in use; pick another with --port or MIND_PORT`) : e;
+  });
   const address = http.address();
   log(`mind MCP server on http://${host}:${typeof address === "object" && address ? address.port : port}/mcp`);
   return http;
