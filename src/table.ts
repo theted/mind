@@ -63,7 +63,7 @@ const chrome = (n: number) => 3 * n + 1;
  * Fixed columns get their natural width. Flexible ones share the rest by flex weight (water-filling: a column
  * narrower than its share keeps its natural width and frees the remainder for the others), never below `min`.
  */
-function fit<T>(columns: Column<T>[], cells: string[][], width: number) {
+const fit = <T>(columns: Column<T>[], cells: string[][], width: number) => {
   const widths = columns.map((c, i) => Math.max(displayWidth(c.header), ...cells.map((row) => displayWidth(row[i]!))));
   let room = width - chrome(columns.length) - widths.reduce((sum, w, i) => sum + (columns[i]!.flex ? 0 : w), 0);
   let pending = columns.flatMap((c, i) => (c.flex ? [i] : []));
@@ -79,10 +79,10 @@ function fit<T>(columns: Column<T>[], cells: string[][], width: number) {
     pending = pending.filter((i) => !satisfied.includes(i));
   }
   return { widths, fits: widths.reduce((a, b) => a + b, 0) + chrome(columns.length) <= width };
-}
+};
 
 /** Render rows as a box-drawn table that fits the terminal, dropping optional columns if needed. */
-export function renderTable<T>(rows: T[], columns: Column<T>[], { width = terminalWidth(), color, rowStyle }: TableOptions<T> = {}): string {
+export const renderTable = <T>(rows: T[], columns: Column<T>[], { width = terminalWidth(), color, rowStyle }: TableOptions<T> = {}): string => {
   const cells = rows.map((r) => columns.map((c) => oneLine(c.value(r))));
   const { widths, fits } = fit(columns, cells, width);
   // Too narrow: drop an optional column (flexible ones first, they cost the most) and try again.
@@ -106,4 +106,4 @@ export function renderTable<T>(rows: T[], columns: Column<T>[], { width = termin
     ...rows.map((r, ri) => line(cells[ri]!, (i) => [rowStyle?.(r), columns[i]!.style?.(r)])),
     border("╰", "┴", "╯"),
   ].join("\n");
-}
+};

@@ -26,7 +26,7 @@ export interface Session {
 type Extra = RequestHandlerExtra<ServerRequest, ServerNotification>;
 
 /** The mind tools on a fresh McpServer, bound to one client session. */
-export function createMcpServer(mind: Mind, session: Session): McpServer {
+export const createMcpServer = (mind: Mind, session: Session): McpServer => {
   const { store } = mind;
   const server = new McpServer({ name: "mind", version: VERSION });
   const source = () => server.server.getClientVersion()?.name ?? "mcp";
@@ -196,11 +196,11 @@ export function createMcpServer(mind: Mind, session: Session): McpServer {
   );
 
   return server;
-}
+};
 
 /** stdio server: MCP clients launch it in the session's working directory, which names the project. */
-export async function startMcpServer() {
+export const startMcpServer = async () => {
   const mind = new Mind(new MemoryStore(openDb()));
   const server = createMcpServer(mind, { project: process.env.MIND_PROJECT ?? resolveProject() });
   await server.connect(new StdioServerTransport());
-}
+};

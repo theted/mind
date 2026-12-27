@@ -55,11 +55,11 @@ function assertKind(kind: string): asserts kind is Kind {
   if (!KINDS.includes(kind as Kind)) throw new MindError(`invalid kind "${kind}" (expected one of ${KINDS.join(", ")})`);
 }
 
-function clampImportance(i: number | undefined) {
+const clampImportance = (i: number | undefined) => {
   if (i === undefined) return 3;
   if (!Number.isInteger(i) || i < 1 || i > 5) throw new MindError("importance must be an integer 1-5");
   return i;
-}
+};
 
 // Function words dropped from keyword queries: OR-joined, "how do we deploy" would otherwise match every memory
 // containing "we". Natural-language questions are what the semantic pass is for.
@@ -73,7 +73,7 @@ const STOP_WORDS = new Set(
  * A trailing `*` on a token keeps prefix matching. Stop words are dropped unless
  * the query has nothing else.
  */
-export function toFtsQuery(text: string): string | null {
+export const toFtsQuery = (text: string): string | null => {
   const terms = text
     .split(/\s+/)
     .map((raw) => ({ tok: raw.replace(/["*]/g, "").trim(), prefix: raw.endsWith("*") }))
@@ -81,7 +81,7 @@ export function toFtsQuery(text: string): string | null {
   const content = terms.filter(({ tok, prefix }) => prefix || !STOP_WORDS.has(tok.toLowerCase()));
   const use = content.length ? content : terms;
   return use.length ? use.map(({ tok, prefix }) => `"${tok}"${prefix ? "*" : ""}`).join(" OR ") : null;
-}
+};
 
 export class MemoryStore {
   private db: DatabaseSync;

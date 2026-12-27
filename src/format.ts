@@ -31,7 +31,7 @@ export const memoryBlock = (m: Memory) => {
 };
 
 /** Markdown injected at session start (SessionStart hook / `mind context`). */
-export function contextMarkdown(store: MemoryStore, project: string | null): string {
+export const contextMarkdown = (store: MemoryStore, project: string | null): string => {
   const { project: proj, global } = store.context(project);
   const out = [
     `# Shared memory (mind)${project ? ` — project: ${project}` : ""}`,
@@ -41,7 +41,7 @@ export function contextMarkdown(store: MemoryStore, project: string | null): str
   if (global.length) out.push("", "## global", ...global.map((m) => memoryLine(m)));
   if (!proj.length && !global.length) out.push("", "_No memories stored yet for this scope._");
   return out.join("\n");
-}
+};
 
 // Tables for humans at a terminal (the CLI); agents get the markdown lines above, which cost fewer tokens.
 
