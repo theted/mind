@@ -230,6 +230,27 @@ describe("context, export/import", () => {
   });
 });
 
+describe("importing into a store that has some of it", () => {
+  test("an old version stays hidden when its replacement was already there", () => {
+    const v1 = store.remember({ kind: "fact", title: "v1" }).memory;
+    store.remember({ kind: "fact", title: "v2", supersedes: [v1.id] });
+    const other = new MemoryStore(openDb(join(dir, "other.db")));
+    other.remember({ kind: "fact", title: "unrelated" });
+    const v2 = other.remember({ kind: "fact", title: "v2" }).memory;
+    assert.deepEqual(other.importRows([...store.exportRows()]), { imported: 1, skipped: 1 });
+    assert.deepEqual(other.recall({ query: "v1 v2" }).map((m) => m.id), [v2.id]);
+  });
+
+  test("forgotten memories are not imported twice", () => {
+    store.forget(store.remember({ kind: "fact", title: "wrong" }).memory.id);
+    const rows = [...store.exportRows()];
+    const other = new MemoryStore(openDb(join(dir, "other.db")));
+    assert.deepEqual(other.importRows(rows), { imported: 1, skipped: 0 });
+    assert.deepEqual(other.importRows(rows), { imported: 0, skipped: 1 });
+    assert.equal(other.stats().deleted, 1);
+  });
+});
+
 describe("project resolution", () => {
   const withRoot = (value: string, fn: () => void) => {
     const prev = process.env.MIND_ROOT;

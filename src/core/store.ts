@@ -425,16 +425,24 @@ export class MemoryStore {
            created_at, updated_at, last_accessed_at, access_count, deleted_at)
          VALUES ($project, $kind, $title, $body, $tags, $files, $source, $importance, $content_hash,
            $created_at, $updated_at, $last_accessed_at, $access_count, $deleted_at)
-         ON CONFLICT DO NOTHING RETURNING id`,
+         RETURNING id`,
       );
+      // A live row matches a live one with the same content; a forgotten row only itself, imported earlier.
+      const same = "SELECT id FROM memories WHERE ifnull(project,'') = $project AND content_hash = $hash AND";
+      const live = this.db.prepare(`${same} deleted_at IS NULL`); // its own statement, to use the partial index
+      const forgotten = this.db.prepare(`${same} deleted_at = $at`);
       for (const r of rows) {
         assertKind(r.kind);
         const { id: oldId, superseded_by, ...rest } = r;
-        const res = insert.get({ ...rest, content_hash: hashOf(r.kind, r.title, r.body) }) as { id: number } | undefined;
-        if (!res) {
+        const hash = hashOf(r.kind, r.title, r.body);
+        const key = { project: r.project ?? "", hash };
+        const stored = (r.deleted_at == null ? live.get(key) : forgotten.get({ ...key, at: r.deleted_at })) as { id: number } | undefined;
+        if (stored) {
           skipped++;
+          idMap.set(oldId, stored.id); // an imported row may still be superseded by it
           continue;
         }
+        const res = insert.get({ ...rest, content_hash: hash }) as { id: number };
         imported++;
         idMap.set(oldId, res.id);
         if (superseded_by != null) pending.push([res.id, superseded_by]);
