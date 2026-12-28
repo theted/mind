@@ -8,6 +8,10 @@ It is a single SQLite database (WAL + FTS5) accessed through Node's built-in `no
 - **MCP server over HTTP** (`mind serve`, or the [Docker stack](#docker)): the same tools for any number of agents
 - **CLI** (`mind <cmd>`): the same operations, plus `context`, `export`/`import`, `stats` and `reindex`
 
+And for the people whose agents these are, `mind serve` has [a page](#the-page) to look through it all:
+
+![The page: one row per project with its memories as coloured layers from oldest to newest, and the newest memories listed beside it](docs/page.png)
+
 ## Model
 
 | field | notes |
@@ -36,7 +40,8 @@ mind remember "Auth uses JWT now" -k decision --supersedes 12
 mind get 3 7 · mind list -p global · mind projects · mind context · mind stats
 mind export backup.jsonl · mind import backup.jsonl
 mind reindex                          # embed memories that have no current vector (--force: all)
-mind serve --port 7077                # MCP over HTTP at /mcp
+mind serve --port 7077                # MCP over HTTP at /mcp, the page at /
+mind open                             # the page in your browser
 ```
 
 At a terminal, `list`, `recall`, `projects` and `stats` print tables sized to the window; piped, they print the compact markdown lines agents read best. Add `--json` to any command for machine-readable output.
@@ -50,6 +55,22 @@ At a terminal, `list`, `recall`, `projects` and `stats` print tables sized to th
 │ 12 │ decision   │ kolla    │ ★★★   │ Auth uses JWT now (→ #15)                │ auth       │  2w ago │
 ╰────┴────────────┴──────────┴───────┴──────────────────────────────────────────┴────────────┴─────────╯
 ```
+
+## The page
+
+`mind open` opens it in your browser, on the running `mind serve` or on one it starts. It shows the store the way recall weighs it:
+
+- **Cores:** each project is a row of layers, oldest to newest, like a drill core in its box. Colour and texture are the kind, width is the importance, and layers fade with age, as they do in the ranking. A layer that has sunk was replaced by a newer memory. With thousands of memories the layers get narrower and the rows wrap.
+- **Search** asks the same recall as the agents do. Pick a project to see what an agent working there would get, in its order; what comes after the first ten is marked, because an agent only gets those unless it asks for more. Looking doesn't count as a recall.
+- **Told at session start** (in the order menu) lists what `mind context` puts in front of an agent before it asks anything.
+- **One memory** shows its text, what it replaced and what replaced it, the memories it links to and those that link to it, and its nearest neighbours: by meaning with [semantic search](#semantic-search) on, else by shared words. Threads run between them in the cores. Links are written `[[12]]`, `[[the title]]` or `memory #12`.
+- **Two things can be changed,** each after a confirmation that says what follows: a memory's importance, and forgetting it. If an agent has changed the memory since you opened it, nothing is written and you see the new version.
+
+![An open memory: threads lead from it to the two decisions it replaced and to the memories it links to](docs/memory.png)
+
+Drag over the bars at the bottom for a stretch of time. `/` goes to the search, the arrow keys walk through the cores, and Escape closes a memory. The address holds what is on screen, so it can be bookmarked.
+
+The page follows the same rules as `/mcp`: the same Host check and, when `MIND_TOKEN` is set, the same token, which it asks for and keeps until the tab closes. It also refuses requests that come from other sites or from other apps on localhost. Memories are written by agents and may hold markup, so the page only ever shows them as text, under a content security policy that allows no inline or foreign code.
 
 ## Setup
 
@@ -126,7 +147,7 @@ Pick one of two ways to connect agents:
    Clients that send none of these get tools that ask for `project` explicitly, and memories default to `global`. For per-repo scoping in Claude Code, add the header in each repo's `.mcp.json`: `{"mcpServers": {"mind": {"type": "http", "url": "http://localhost:7077/mcp", "headers": {"X-Mind-Project": "kolla"}}}}`.
 
 Notes:
-- **Ports:** both ports are published on 127.0.0.1 only. The server also rejects Host headers other than localhost, which blocks DNS rebinding from web pages. To reach it from other machines, publish the port on another address in `compose.yaml`, set `MIND_TOKEN` (clients then send `Authorization: Bearer <token>`), and list the host names clients use in `MIND_ALLOWED_HOSTS`.
+- **Ports:** both ports are published on 127.0.0.1 only. The server, page included, also rejects Host headers other than localhost, which blocks DNS rebinding from web pages. To reach it from other machines, publish the port on another address in `compose.yaml`, set `MIND_TOKEN` (clients then send `Authorization: Bearer <token>`), and list the host names clients use in `MIND_ALLOWED_HOSTS`.
 - **Sharing the DB file:** the host CLI and the container can share it on Linux only. SQLite's WAL needs both sides on the same kernel, so on macOS or Windows don't point `bin/mind` at the same file; use the CLI through `docker compose exec mind node src/cli.ts …` instead. The container runs as uid 1000; if your user's uid differs, set `MIND_UID` and `MIND_GID` in `.env` so both sides can write the DB.
 - **GPU:** for a GPU embedder, use a CUDA tag of the same TEI version instead of `cpu-1.9`.
 
@@ -183,12 +204,15 @@ systemctl --user enable --now mind-backup.timer
 
 ```sh
 npm install
-npm test              # store, semantic index (with a fake embedder), tables, HTTP server, concurrent writers
-npm run typecheck
+npm test              # store, semantic index (with a fake embedder), tables, HTTP server, page, concurrent writers
+npm run typecheck     # the server and the page's browser code, each against its own globals
+node test/sample.ts /tmp/sample.db 640 && MIND_DB=/tmp/sample.db bin/mind open --port 7078   # the page on made-up memories
 npx @modelcontextprotocol/inspector bin/mind mcp
 ```
 
 Tests never need a running embedder: `test/helpers.ts` provides a deterministic fake.
+
+The page has no build step either: `src/web/` is TypeScript that the server sends with its types stripped, listed file by file in `src/web.ts`.
 
 Schema changes go in a new entry appended to `src/core/schema.ts` (tracked via `PRAGMA user_version`).
 

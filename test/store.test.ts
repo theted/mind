@@ -8,6 +8,7 @@ import { backupDb, openDb } from "../src/core/db.ts";
 import { projectRoots, resolveProject } from "../src/core/project.ts";
 import { MemoryStore, toFtsQuery } from "../src/core/store.ts";
 import { migrations } from "../src/core/schema.ts";
+import { duplicateNote } from "../src/format.ts";
 
 let dir: string;
 let store: MemoryStore;
@@ -50,11 +51,13 @@ describe("remember / recall", () => {
     assert.deepEqual(store.recall({ query: "recipe for banana bread" }), []);
     assert.equal(toFtsQuery("the"), '"the"');
     assert.equal(toFtsQuery("how* to"), '"how"*');
+    assert.equal(toFtsQuery("what is docker for?"), '"docker"');
+    assert.equal(toFtsQuery("(why) are cookies used, if at all?"), '"cookies" OR "used," OR "all?"');
   });
 
   test("hostile query syntax does not throw", () => {
     store.remember({ kind: "fact", title: "quote test" });
-    for (const q of [`"unbalanced`, "AND OR NOT", "a:b", "(x", "NEAR(", "*", "-foo"]) assert.doesNotThrow(() => store.recall({ query: q }));
+    for (const q of [`"unbalanced`, "AND OR NOT", "a:b", "(x", "NEAR(", "*", "-foo", "nul\0byte", "\0"]) assert.doesNotThrow(() => store.recall({ query: q }));
     assert.equal(toFtsQuery('  "  '), null);
   });
 
@@ -90,6 +93,27 @@ describe("dedupe, update, supersede, forget", () => {
     assert.equal(b.duplicate, true);
     assert.equal(b.memory.id, a.memory.id);
     assert.equal(store.remember({ kind: "fact", title: "Same thing", body: "x", project: "notes" }).duplicate, false);
+  });
+
+  test("a duplicate still supersedes what it is told to", () => {
+    const old = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const neu = store.remember({ kind: "decision", title: "auth via JWT" }).memory;
+    const again = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [old.id, neu.id] });
+    assert.deepEqual([again.duplicate, again.memory.id], [true, neu.id]);
+    assert.equal(store.get(old.id)!.superseded_by, neu.id);
+    assert.equal(store.get(neu.id)!.superseded_by, null);
+  });
+
+  test("going back to a superseded memory makes it current again", () => {
+    const a = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    const b = store.remember({ kind: "decision", title: "auth via JWT", supersedes: [a.id] }).memory;
+    const c = store.remember({ kind: "decision", title: "auth via passkeys", supersedes: [b.id] }).memory;
+    const stale = store.remember({ kind: "decision", title: "auth via sessions" }).memory;
+    assert.match(duplicateNote(stale), new RegExp(`#${b.id} replaced`)); // on its own it stays hidden, and says so
+    const back = store.remember({ kind: "decision", title: "auth via sessions", supersedes: [c.id] }).memory;
+    assert.equal(back.id, a.id);
+    assert.deepEqual(store.recall({ query: "auth" }).map((m) => m.id), [a.id]);
+    assert.throws(() => store.remember({ kind: "decision", title: "auth via sessions", supersedes: [999] }), /not found/);
   });
 
   test("update keeps FTS in sync", () => {
@@ -203,6 +227,27 @@ describe("context, export/import", () => {
     const byTitle = Object.fromEntries(fresh.list({ includeSuperseded: true }).map((m) => [m.title, m]));
     const [v1, v2] = [byTitle.v1, byTitle.v2];
     assert.equal(v1!.superseded_by, v2!.id);
+  });
+});
+
+describe("importing into a store that has some of it", () => {
+  test("an old version stays hidden when its replacement was already there", () => {
+    const v1 = store.remember({ kind: "fact", title: "v1" }).memory;
+    store.remember({ kind: "fact", title: "v2", supersedes: [v1.id] });
+    const other = new MemoryStore(openDb(join(dir, "other.db")));
+    other.remember({ kind: "fact", title: "unrelated" });
+    const v2 = other.remember({ kind: "fact", title: "v2" }).memory;
+    assert.deepEqual(other.importRows([...store.exportRows()]), { imported: 1, skipped: 1 });
+    assert.deepEqual(other.recall({ query: "v1 v2" }).map((m) => m.id), [v2.id]);
+  });
+
+  test("forgotten memories are not imported twice", () => {
+    store.forget(store.remember({ kind: "fact", title: "wrong" }).memory.id);
+    const rows = [...store.exportRows()];
+    const other = new MemoryStore(openDb(join(dir, "other.db")));
+    assert.deepEqual(other.importRows(rows), { imported: 1, skipped: 0 });
+    assert.deepEqual(other.importRows(rows), { imported: 0, skipped: 1 });
+    assert.equal(other.stats().deleted, 1);
   });
 });
 
