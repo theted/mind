@@ -22,6 +22,7 @@ const FILES: Record<string, string> = {
   "/web/cores.ts": "web/cores.ts",
   "/web/dom.ts": "web/dom.ts",
   "/web/layout.ts": "web/layout.ts",
+  "/web/motion.ts": "web/motion.ts",
   "/web/reader.ts": "web/reader.ts",
   "/web/text.ts": "web/text.ts",
   "/web/timeline.ts": "web/timeline.ts",

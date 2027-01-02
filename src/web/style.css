@@ -113,7 +113,7 @@ main { display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) minmax(400p
 .trays li.off .tray-name { color: var(--subtle); }
 .trays canvas { display: block; width: 100%; cursor: pointer; touch-action: pan-y; }
 .overlay { position: absolute; inset: 0; pointer-events: none; overflow: visible; }
-.overlay rect { fill: none; stroke-width: 1.5; }
+.overlay rect { fill: none; stroke-width: 1.5; transform-box: fill-box; transform-origin: center; }
 .overlay .hovered { stroke: var(--text); }
 .overlay .opened { stroke: var(--light); stroke-width: 2.5; }
 .overlay .end { stroke: var(--muted); }
@@ -252,6 +252,23 @@ dialog .answers { margin-top: 20px; }
   .time { padding-top: 6px; }
   .time-head { flex-wrap: wrap; gap: 0 12px; padding-bottom: 4px; }
   .presets { margin-left: -10px; }
+}
+
+/* What opens over the page fades in: the question before forgetting, a change to confirm, what a change did. */
+@media (prefers-reduced-motion: no-preference) {
+  dialog, dialog::backdrop { transition: opacity 0.18s ease-out, translate 0.18s ease-out, overlay 0.18s allow-discrete, display 0.18s allow-discrete; }
+  dialog, dialog::backdrop { opacity: 0; }
+  dialog { translate: 0 10px; }
+  dialog[open] { opacity: 1; translate: 0 0; }
+  dialog[open]::backdrop { opacity: 1; }
+  @starting-style {
+    dialog[open], dialog[open]::backdrop { opacity: 0; }
+    dialog[open] { translate: 0 10px; }
+  }
+  .confirm, .notice { transition: opacity 0.18s ease-out, translate 0.18s ease-out; }
+  @starting-style {
+    .confirm:not([hidden]), .notice { opacity: 0; translate: 0 -6px; }
+  }
 }
 
 @media (forced-colors: active) {

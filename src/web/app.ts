@@ -3,6 +3,7 @@ import { type Answer, ApiError, getContext, getMemories, getMemory, recall, setT
 import { createCores, threadsOf } from "./cores.ts";
 import { byId, count, dayHeading, el, KIND_NAMES, layer } from "./dom.ts";
 import { byProject, type Filter, passes } from "./layout.ts";
+import { arrive } from "./motion.ts";
 import { memoryList, memoryView } from "./reader.ts";
 import { createTimeline } from "./timeline.ts";
 
@@ -282,6 +283,10 @@ const open = async (id: number) => {
   writeAddress(true);
   if (phone.matches) setView("list");
   await renderMemory(id);
+  const view = reader.querySelector(".memory");
+  if (opened !== id || !view) return; // another was asked for meanwhile
+  cores.trace();
+  arrive(view.children, { x: 16 });
 };
 
 const close = () => {
@@ -291,6 +296,7 @@ const close = () => {
   notice = null;
   writeAddress(true);
   renderReader();
+  arrive(reader.children, { x: -16 });
   // Back to the line it was opened from.
   const at = found().findIndex((m) => m.id === was);
   reader.querySelectorAll<HTMLElement>(".line")[at]?.focus({ preventScroll: true });
@@ -427,7 +433,7 @@ const start = async () => {
 // ---- controls ----
 
 let typing: ReturnType<typeof setTimeout> | undefined;
-const ask = () => {
+const ask = async () => {
   clearTimeout(typing);
   const next = input.value.trim();
   if (next === query) return;
@@ -437,15 +443,16 @@ const ask = () => {
   listScroll = 0;
   writeAddress();
   if (phone.matches && query) setView("list");
-  void search();
+  await search();
+  if (next && next === query) arrive([...reader.querySelectorAll(".lines > li, .nothing")].slice(0, 12), { y: 8 });
 };
 input.addEventListener("input", () => {
   clearTimeout(typing);
-  typing = setTimeout(ask, 220);
+  typing = setTimeout(() => void ask(), 220);
 });
 input.form!.addEventListener("submit", (e) => {
   e.preventDefault();
-  ask();
+  void ask();
 });
 select.addEventListener("change", () => setFilter({ project: select.value || null }));
 replacedBox.addEventListener("change", () => setFilter({ replaced: replacedBox.checked }));
