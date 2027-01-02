@@ -226,12 +226,19 @@ export const createCores = (root: HTMLElement, { open, project }: Handlers) => {
     return [shape("path", { class: `thread ${kind}`, d: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` })];
   };
 
-  const drawOverlay = () =>
+  /** Apart from the rest of the overlay: the pointer must not swap out threads that are still drawing. */
+  const drawHover = () => {
+    overlay.querySelector(".hovered")?.remove();
+    if (hovered !== null && hovered !== opened) overlay.append(...outline(hovered, "hovered"));
+  };
+
+  const drawOverlay = () => {
     overlay.replaceChildren(
       ...(opened === null ? [] : [...threads].flatMap(([id, kind]) => [...thread(id, kind), ...outline(id, `end ${kind}`)])),
       ...(opened === null ? [] : outline(opened, "opened")),
-      ...(hovered === null || hovered === opened ? [] : outline(hovered, "hovered")),
     );
+    drawHover();
+  };
 
   const showTip = () => {
     const m = hovered === null ? undefined : byIdMap.get(hovered);
@@ -253,7 +260,7 @@ export const createCores = (root: HTMLElement, { open, project }: Handlers) => {
   const hover = (id: number | null, tipToo = true) => {
     if (id === hovered) return;
     hovered = id;
-    drawOverlay();
+    drawHover();
     if (tipToo) showTip();
     else tip.hidden = true;
   };
