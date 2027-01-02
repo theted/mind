@@ -1,6 +1,7 @@
 import type { Inspection, Kind, MemorySummary } from "../core/types.ts";
 import { ago, count, el, KIND_NAMES } from "./dom.ts";
 import { byProject, type Cell, cellAt, freshness, layTray, markUnit, projectName, scaleFor, type Tray, type Unit } from "./layout.ts";
+import { EASE_OUT, still } from "./motion.ts";
 
 // The store as a core library: one tray per project, its memories laid out oldest to newest like the layers of a drill
 // core. It shows what recall weighs: a layer is as wide as it is important and as bright as it is recent. What a newer
@@ -225,12 +226,19 @@ export const createCores = (root: HTMLElement, { open, project }: Handlers) => {
     return [shape("path", { class: `thread ${kind}`, d: `M${x1} ${y1}C${x1} ${y1 + bend} ${x2} ${y2 - bend} ${x2} ${y2}` })];
   };
 
-  const drawOverlay = () =>
+  /** Apart from the rest of the overlay: the pointer must not swap out threads that are still drawing. */
+  const drawHover = () => {
+    overlay.querySelector(".hovered")?.remove();
+    if (hovered !== null && hovered !== opened) overlay.append(...outline(hovered, "hovered"));
+  };
+
+  const drawOverlay = () => {
     overlay.replaceChildren(
       ...(opened === null ? [] : [...threads].flatMap(([id, kind]) => [...thread(id, kind), ...outline(id, `end ${kind}`)])),
       ...(opened === null ? [] : outline(opened, "opened")),
-      ...(hovered === null || hovered === opened ? [] : outline(hovered, "hovered")),
     );
+    drawHover();
+  };
 
   const showTip = () => {
     const m = hovered === null ? undefined : byIdMap.get(hovered);
@@ -252,7 +260,7 @@ export const createCores = (root: HTMLElement, { open, project }: Handlers) => {
   const hover = (id: number | null, tipToo = true) => {
     if (id === hovered) return;
     hovered = id;
-    drawOverlay();
+    drawHover();
     if (tipToo) showTip();
     else tip.hidden = true;
   };
@@ -372,5 +380,20 @@ export const createCores = (root: HTMLElement, { open, project }: Handlers) => {
     /** Outline a layer from outside, as when the pointer is on its line in the list. */
     point: (id: number | null) => hover(id, false),
     layOut,
+    /** Draws the threads out from the open memory and closes a ring on it, after someone opened it. */
+    trace() {
+      if (still()) return;
+      const draw = { duration: 360, easing: EASE_OUT };
+      for (const line of overlay.querySelectorAll(".thread")) {
+        // A dotted thread keeps its dots, so it fades in where the others are drawn.
+        if (line.classList.contains("near")) line.animate({ opacity: [0, 1] }, { ...draw, delay: 160, fill: "backwards" });
+        else {
+          line.setAttribute("pathLength", "1");
+          line.animate({ strokeDasharray: ["1", "1"], strokeDashoffset: [1, 0] }, draw);
+        }
+      }
+      for (const end of overlay.querySelectorAll(".end")) end.animate({ opacity: [0, 1] }, { ...draw, delay: 240, fill: "backwards" });
+      overlay.querySelector(".opened")?.animate({ scale: [2.4, 1], opacity: [0, 1] }, draw);
+    },
   };
 };
